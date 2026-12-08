@@ -1,0 +1,339 @@
+# bump: qiskit-version /QISKIT_VERSION="(.*)"/ https://github.com/Qiskit/qiskit.git|*
+QISKIT_VERSION="2.6.3"
+
+###
+### Build control file for the qiskit port
+###
+### HYBRID RUST + PYTHON PORT: the Rust workspace (qiskit._accelerate) is
+### cross-compiled on a LoP (Linux on Power) machine with IBM's cross rustc
+### targeting s390x-ibm-zos, and the extension module is LINKED ON z/OS
+### (see DESIGN_META_RUST_CROSS_COMPILE.md). The pure-Python part is built
+### with the standard zopen Python pipeline using the prebuilt .so.
+###
+
+###
+### Required Environment Variables
+###
+export ZOPEN_PROJECT_NAME="qiskit"
+export ZOPEN_BUILD_LINE="STABLE"
+export ZOPEN_STABLE_URL="https://github.com/Qiskit/qiskit.git"
+export ZOPEN_STABLE_TAG="${QISKIT_VERSION}"
+export ZOPEN_STABLE_DEPS="check_python coreutils zoslib"
+export ZOPEN_DEV_URL="https://github.com/Qiskit/qiskit.git"
+export ZOPEN_DEV_DEPS="check_python coreutils zoslib"
+export ZOPEN_CATEGORIES="development library"
+export ZOPEN_RUNTIME_DEPS="check_python"
+
+export ZOPEN_COMP=CLANG
+export ZOPEN_BUILD_SYSTEM="Python"
+export ZOPEN_BOOTSTRAP="skip"
+export ZOPEN_CONFIGURE="skip"
+
+# qiskit is abi3 (py_limited_api cp310): one prebuilt .so serves all
+# interpreters >= 3.10
+export ZOPEN_PYTHON_VERSIONS="${ZOPEN_PYTHON_VERSIONS:-3.12}"
+# locate the interpreter for zopen-build (check_python does not always
+# export ZOPEN_PYTHON_<ver> on this system)
+export ZOPEN_PYTHON_3_12="${ZOPEN_PYTHON_3_12:-/usr/lpp/IBM/cyp/v3r12/pyz/bin/python3.12}"
+
+###
+### Rust cross-compilation settings
+###
+### All LoP connection/toolchain settings are configurable via environment
+### variables (see zopen-lop-lib): LOP_HOST, LOP_RUSTC, LOP_CARGO,
+### LOP_LLVM_BIN, LOP_CC_ZOS, LOP_CRATE_OVERLAY.
+###
+export RUST_CROSS_MODE="hybrid"
+export RUST_CROSS_FAIL_FAST=1
+# z/OS-side object archive produced by the LoP build
+export RUST_PREBUILT="${PWD}/lib/libqiskit_all.a"
+# the linked extension module placed into the Python package
+QISKIT_EXT_SO="qiskit/_accelerate.abi3.so"
+
+# clang++ used for the z/OS link (must be the C++ driver: DLLs linked with
+# the plain C driver fail to load with CEE3595S "no CELQSTRT CSECT")
+ZOS_CLANGXX="${ZOS_CLANGXX:-$(command -v clang++ 2>/dev/null || echo /home/haritha/install_test/usr/lpp/IBM/oelcpp/v3r0/bin/clang++)}"
+# Python side-deck for import resolution, passed as a POSITIONAL linker input
+# (passing it via -Wl,-x does NOT work: -x is the export control)
+QISKIT_PYTHON_LIB="${QISKIT_PYTHON_LIB:-/usr/lpp/IBM/cyp/v3r12/pyz/lib}"
+
+# Framework library (binary-safe LoP transfer, GOFF validation, z/OS ar)
+if [ -z "${ZOPEN_LOP_LIB}" ]; then
+  if [ -f "${MYDIR}/zopen-lop-lib" ]; then
+    ZOPEN_LOP_LIB="${MYDIR}/zopen-lop-lib"
+  else
+    printError "zopen-lop-lib not found (set ZOPEN_LOP_LIB to its path)"
+    return 4
+  fi
+fi
+. "${ZOPEN_LOP_LIB}"
+
+ZOPEN_LOP_SUPPORT_DIR="${ZOPEN_LOP_SUPPORT_DIR:-$(dirname "${ZOPEN_LOP_LIB}")/lop-support}"
+
+###
+### Hooks
+###
+
+# zopen_init: cross-compile the Rust workspace on LoP and link the extension
+# module on z/OS, before the Python wheel build.
+zopen_init() {
+  if [ -f "${QISKIT_EXT_SO}" ] && [ -f "${RUST_PREBUILT}" ]; then
+    echo "[INFO] Pre-built qiskit._accelerate already present: ${QISKIT_EXT_SO}"
+    echo "[INFO] (delete it to force a rebuild on LoP)"
+    return 0
+  fi
+
+  lop_check || return 4
+
+  # 0. use the port's known-good Cargo.lock (resolves to the z/OS crate
+  # overlay; the upstream lock pins registry crates without z/OS support)
+  QISKIT_PORT_DIR=$(cd .. && pwd)
+  cp "${QISKIT_PORT_DIR}/patches/Cargo.lock.zos" Cargo.lock
+
+  # 1. package the Rust sources (workspace + crates; no .git, no target/)
+  echo "[INFO] Packaging Rust sources for LoP..."
+  SRC_TARBALL="/tmp/qiskit_src_$$.tar"
+  GTAR="${ZOPEN_GTAR}"
+  if [ -z "${GTAR}" ] && command -v gtar >/dev/null 2>&1; then GTAR=gtar; fi
+  if [ -z "${GTAR}" ]; then
+    for _t in /home/haritha/zopen_23may/zopen/usr/local/altbin/tar /usr/local/bin/tar; do
+      [ -x "${_t}" ] && GTAR="${_t}" && break
+    done
+  fi
+  [ -n "${GTAR}" ] || { printError "no GNU tar found (set ZOPEN_GTAR)"; return 4; }
+  "${GTAR}" cf "${SRC_TARBALL}" Cargo.toml Cargo.lock crates \
+    || { printError "failed to create source tarball"; return 4; }
+  ls -lh "${SRC_TARBALL}"
+
+  # 2. upload + build + collect GOFF objects on LoP
+  ${LOP_SSH} "${LOP_HOST}" "rm -rf ${LOP_WORK_DIR} && mkdir -p ${LOP_WORK_DIR}" || return 4
+  lop_put_file "${SRC_TARBALL}" "${LOP_WORK_DIR}/src.tar" || { rm -f "${SRC_TARBALL}"; return 4; }
+  rm -f "${SRC_TARBALL}"
+
+  echo "[INFO] Building qiskit Rust workspace on LoP (target ${RUST_TARGET}, release)..."
+  if ! lop_qiskit_build; then
+    printError "Rust build on LoP failed"
+    lop_cleanup
+    return 4
+  fi
+
+  # 3. retrieve objects, re-archive with z/OS ar
+  mkdir -p lib
+  NOBJS=$(lop_rust_retrieve "${RUST_PREBUILT}") || {
+    printError "object retrieval/re-archive failed"
+    lop_cleanup
+    return 4
+  }
+  echo "[INFO] ${NOBJS} GOFF objects archived into ${RUST_PREBUILT}"
+  # (LoP work dir is cleaned after the generated-files retrieval below)
+
+  # 4. link the extension module on z/OS
+  #    - C++ driver (clang++) is REQUIRED for loadable DLLs
+  #    - the python side-deck is a POSITIONAL input, not -Wl,-x
+  #    - zoslib + zos_shims resolve z/OS libc-fork symbols
+  echo "[INFO] Linking ${QISKIT_EXT_SO} on z/OS..."
+  cp "${QISKIT_PYTHON_LIB}/libpython3.12.x" ./libpython3.12.x
+  chtag -r ./libpython3.12.x 2>/dev/null
+  # link with a FLAT output name: the binder records the DLL name from the
+  # output file name, and a subdirectory path breaks the auto-generated
+  # export side-deck (the module then fails with "does not define module
+  # export function"). Link flat, then move into the package.
+  # The binder pulls archive members only for unresolved references; an
+  # extension DLL has none at link time, so everything would be skipped.
+  # Anchor the module init symbol with a compiled reference so autocall
+  # pulls the pyext object and its whole dependency closure.
+  cat > zopen_pyext_anchor.c <<'ANEOF'
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern void PyInit__accelerate(void);
+void zopen_pyext_anchor_fn(void) { PyInit__accelerate(); }
+#ifdef __cplusplus
+}
+#endif
+ANEOF
+  chtag -tc ISO8859-1 zopen_pyext_anchor.c 2>/dev/null
+  "${ZOS_CLANGXX}" -mzos-target=zosv2r5 -march=z13 -fzos-le-char-mode=ascii \
+    -c zopen_pyext_anchor.c -o zopen_pyext_anchor.o || return 4
+  "${ZOS_CLANGXX}" -mzos-target=zosv2r5 -march=z13 -fzos-le-char-mode=ascii \
+    -shared -o _accelerate.abi3.so zopen_pyext_anchor.o "${RUST_PREBUILT}" ./libpython3.12.x \
+    -L"${ZOSLIB_HOME}/lib" -lzoslib \
+    "${ZOPEN_LOP_SUPPORT_DIR}/zos_shims.o" || {
+    printError "failed to link ${QISKIT_EXT_SO}"
+    return 4
+  }
+  rm -f ./libpython3.12.x ./_accelerate.abi3.x zopen_pyext_anchor.c zopen_pyext_anchor.o
+  mv _accelerate.abi3.so "${QISKIT_EXT_SO}"
+
+  # 5. generated files that setuptools-rust would normally install
+  #    (qiskit/capi/_ctypes.py + C API headers, generated by the pyext
+  #    build script during the LoP cargo build)
+  if lop_get_file "${LOP_WORK_DIR}/gen.tar.gz" gen.tar.gz 2>/dev/null; then
+    lop_gunzip gen.tar.gz
+    "${GTAR}" xf gen.tar
+    rm -f gen.tar.gz gen.tar
+    echo "[INFO] installed generated qiskit.capi files"
+  fi
+  lop_cleanup force
+  ls -lh "${QISKIT_EXT_SO}"
+  return 0
+}
+
+# lop_qiskit_build: cargo build of the qiskit workspace on LoP.
+# Mirrors lop_rust_build from zopen-lop-lib with qiskit-specific env
+# (PYO3 config, feature allowances for rustc 1.86).
+lop_qiskit_build() {
+  ${LOP_SSH} "${LOP_HOST}" \
+    WORK_DIR="${LOP_WORK_DIR}" \
+    RUSTC_BIN="${LOP_RUSTC}" \
+    CARGO_BIN="${LOP_CARGO}" \
+    CARGO_HOME_BIN="${LOP_CARGO_HOME_BIN}" \
+    RUST_TARGET_TRIPLE="${RUST_TARGET}" \
+    LLVM_AR_BIN="${LOP_LLVM_AR}" \
+    LLC_BIN="${LOP_LLC}" \
+    CC_ZOS="${LOP_CC_ZOS}" \
+    bash <<'LOP_QISKIT_EOF'
+set -e
+cd "$WORK_DIR"
+mkdir -p src && tar xf src.tar -C src
+cd src
+
+export PATH="$CARGO_HOME_BIN:$PATH"
+export RUSTC="$RUSTC_BIN"
+export CC_${RUST_TARGET_TRIPLE//-/_}="$CC_ZOS"
+export AR_${RUST_TARGET_TRIPLE//-/_}=ar
+export PYO3_CONFIG_FILE="$WORK_DIR/pyo3-zos-config-abi3.txt"
+cat > "$PYO3_CONFIG_FILE" <<'PYCFG'
+implementation=CPython
+version=3.10
+abi3=true
+shared=true
+lib_name=python3.10
+lib_dir=/usr/lpp/IBM/cyp/v3r12/pyz/lib
+suppress_build_script_link_lines=true
+PYCFG
+export PYO3_NO_PYTHON=1
+export AWS_LC_SYS_CMAKE_BUILDER=0
+export AWS_LC_SYS_NO_JITTER_ENTROPY=1
+LL=/tmp/llvm-local
+[ -d "$LL" ] || LL="${LLVM_AR_BIN%/bin/llvm-ar}"
+export CFLAGS_${RUST_TARGET_TRIPLE//-/_}="-isystem $LL/lib/clang/19/include -mzos-target=zosv2r5 -D_OPEN_THREADS -D_UNIX03_SOURCE -D_XOPEN_SOURCE=600 -D_POSIX_C_SOURCE=200112L"
+
+echo "[LoP] cargo build --release --lib -p qiskit-pyext"
+# The final cdylib link step cannot run on LoP (no z/OS binder); it fails
+# after all rlibs and the pyext codegen objects are produced. Treat the
+# cargo exit status as advisory and verify the artifacts we need exist.
+"$CARGO_BIN" build --release --target "$RUST_TARGET_TRIPLE" -p qiskit-pyext --lib --ignore-rust-version || echo "[LoP] note: cargo reported failure (expected: cdylib link)"
+ls "$WORK_DIR"/src/target/$RUST_TARGET_TRIPLE/release/deps/qiskit_pyext*.rcgu.o >/dev/null 2>&1 || {
+  echo "[LoP] ERROR: qiskit-pyext objects were not produced"
+  exit 1
+}
+
+SYSROOT=$("$RUSTC_BIN" --print sysroot)
+mkdir -p "$WORK_DIR/objflat"
+i=0
+for lib in "$WORK_DIR"/src/target/$RUST_TARGET_TRIPLE/release/deps/*.rlib; do
+  d="$WORK_DIR/x$i"; mkdir -p "$d"
+  (cd "$d" && "$LLVM_AR_BIN" x "$lib" 2>/dev/null || true)
+  i=$((i+1))
+done
+# qiskit-pyext codegen objects live directly in deps/
+d="$WORK_DIR/x$i"; mkdir -p "$d"
+cp "$WORK_DIR"/src/target/$RUST_TARGET_TRIPLE/release/deps/qiskit_pyext*.rcgu.o "$d"/ 2>/dev/null || true
+i=$((i+1))
+for lib in "$SYSROOT"/lib/rustlib/$RUST_TARGET_TRIPLE/lib/*.rlib; do
+  case "$lib" in *.old) continue;; esac
+  d="$WORK_DIR/x$i"; mkdir -p "$d"
+  (cd "$d" && "$LLVM_AR_BIN" x "$lib" 2>/dev/null || true)
+  i=$((i+1))
+done
+for lqb_d in "$WORK_DIR"/x*; do
+  [ -d "$lqb_d" ] || continue
+  for f in "$lqb_d"/*.o; do
+    [ -f "$f" ] || continue
+    m=$(xxd -p -l 2 "$f" 2>/dev/null || echo xx)
+    if [ "$m" = "4243" ]; then
+      "$LLC_BIN" -mtriple=$RUST_TARGET_TRIPLE -filetype=obj -o "$WORK_DIR/objflat/$(basename $lqb_d)_$(basename $f)" "$f"
+    elif [ "$m" = "03f0" ]; then
+      cp "$f" "$WORK_DIR/objflat/$(basename $lqb_d)_$(basename $f)"
+    fi
+  done
+done
+rm -rf "$WORK_DIR"/x*
+N=$(ls "$WORK_DIR"/objflat/*.o | wc -l)
+echo "[LoP] collected $N GOFF objects"
+[ "$N" -gt 0 ] || { echo "[LoP] ERROR: no objects"; exit 1; }
+tar czf "$WORK_DIR/objects.tar.gz" --owner=0 --group=0 --numeric-owner -C "$WORK_DIR/objflat" .
+# generated Python/headers that setuptools-rust would normally install
+GENOUT=$(ls -d "$WORK_DIR"/src/target/$RUST_TARGET_TRIPLE/release/build/qiskit-pyext-*/out 2>/dev/null | head -1)
+if [ -n "$GENOUT" ] && [ -f "$GENOUT/_ctypes.py" ]; then
+  mkdir -p "$WORK_DIR/gen/qiskit/capi"
+  cp "$GENOUT/_ctypes.py" "$WORK_DIR/gen/qiskit/capi/"
+  [ -d "$GENOUT/include" ] && cp -r "$GENOUT/include" "$WORK_DIR/gen/qiskit/capi/"
+  (cd "$WORK_DIR/gen" && tar czf "$WORK_DIR/gen.tar.gz" --owner=0 --group=0 --numeric-owner .)
+fi
+echo "[LoP] LOP_QISKIT_BUILD_DONE"
+LOP_QISKIT_EOF
+}
+
+# zopen_python_test: qiskit's full test suite needs rustworkx (not yet
+# available on z/OS); exercise the cross-compiled Rust core directly.
+zopen_python_test() {
+  # The full `import qiskit` chain needs rustworkx (a pyo3 extension not yet
+  # available on z/OS). Validate the cross-compiled extension directly: load
+  # it through a stub `qiskit` package so the wheel's _accelerate.abi3.so is
+  # exercised exactly as installed, without the unavailable dependency.
+  qpt_dir="/tmp/qiskit_chk_$$"
+  rm -rf "${qpt_dir}"; mkdir -p "${qpt_dir}/qiskit"
+  : > "${qpt_dir}/qiskit/__init__.py"
+  cp .venv/lib/python3.12/site-packages/qiskit/_accelerate.abi3.so "${qpt_dir}/qiskit/" || return 1
+  qpt_rc=0
+  (cd "${qpt_dir}" && python -c "
+import qiskit._accelerate as acc
+from qiskit._accelerate import circuit
+d = circuit.DAGCircuit.__new__(circuit.DAGCircuit)
+mods = [n for n in dir(acc) if not n.startswith('_')]
+assert len(mods) > 50, 'expected the full _accelerate API, got %d attrs' % len(mods)
+print('SMOKE_TOTAL=1 ok: qiskit._accelerate loaded with %d public attrs' % len(mods))
+") || qpt_rc=$?
+  rm -rf "${qpt_dir}"
+  return ${qpt_rc}
+}
+
+zopen_check_results() {
+  dir="$1"
+  pfx="$2"
+  chk="$1/$2_check.log"
+  passed=$(grep -c "SMOKE_TOTAL=1 ok" "${chk}" 2>/dev/null); passed=${passed:-0}
+  runs=$(grep -c "SMOKE_TOTAL=" "${chk}" 2>/dev/null); runs=${runs:-0}
+  interpreters=$(grep -c "Running tests with Python" "${chk}" 2>/dev/null); interpreters=${interpreters:-0}
+  failures=$((runs - passed))
+  [ "${runs}" -lt "${interpreters}" ] && failures=$((failures + interpreters - runs))
+  echo "actualFailures:${failures}"
+  echo "totalTests:${runs}"
+  echo "expectedFailures:0"
+  echo "expectedTotalTests:1"
+}
+
+zopen_get_version() {
+  echo "${QISKIT_VERSION}"
+}
+
+# Runtime dependencies are not bundled by the wheel install (--no-deps):
+# numpy and scipy are available as zopen ports; rustworkx (Rust extension)
+# is NOT yet available on z/OS and is required by the full qiskit API.
+zopen_post_install() {
+  # pure-Python runtime deps from PyPI; numpy/scipy come from the zopen
+  # wheel index at install time, not from PyPI (sdists do not build here)
+  pip install --disable-pip-version-check --no-warn-script-location --no-deps \
+    --target "${ZOPEN_INSTALL_DIR}/lib/python" \
+    dill stevedore typing-extensions || return $?
+}
+
+zopen_append_to_env() {
+  cat <<END
+if [ ! -z "\$ZOPEN_IN_ZOPEN_BUILD" ]; then
+  export ZOPEN_EXTRA_CFLAGS="\${ZOPEN_EXTRA_CFLAGS} -I\${PWD}/include"
+fi
+END
+}

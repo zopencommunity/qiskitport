@@ -1,0 +1,425 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index d8b99bd..dd71057 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -96,5 +96,28 @@ self_named_module_files = "deny"
+ unsafe_op_in_unsafe_fn = "deny"
+ 
+ [profile.release]
+-lto = 'fat'
++lto = false
+ codegen-units = 1
++
++# z/OS cross-compilation overrides (LoP build)
++[patch.crates-io]
++pyo3 = { path = "/home/Harithamma-D/rust_overlays/pyo3-zos" }
++pyo3-build-config = { path = "/home/Harithamma-D/rust_overlays/pyo3-zos/pyo3-build-config" }
++pyo3-ffi = { path = "/home/Harithamma-D/rust_overlays/pyo3-zos/pyo3-ffi" }
++pyo3-macros = { path = "/home/Harithamma-D/rust_overlays/pyo3-zos/pyo3-macros" }
++pyo3-macros-backend = { path = "/home/Harithamma-D/rust_overlays/pyo3-zos/pyo3-macros-backend" }
++target-lexicon = { path = "/home/Harithamma-D/rust_overlays/target-lexicon-zos" }
++libc = { path = "/home/Harithamma-D/rust_overlays/libc-zos" }
++getrandom = { path = "/home/Harithamma-D/rust_overlays/getrandom-zos" }
++getrandom4 = { package = "getrandom", path = "/home/Harithamma-D/rust_overlays/getrandom4-zos" }
++getrandom3 = { package = "getrandom", path = "/home/Harithamma-D/rust_overlays/getrandom3-zos" }
++stacker = { path = "/home/Harithamma-D/rust_overlays/stacker-zos" }
++mio = { path = "/home/Harithamma-D/rust_overlays/mio-zos" }
++socket2 = { path = "/home/Harithamma-D/rust_overlays/socket2-zos" }
++wide = { path = "/home/Harithamma-D/rust_overlays/wide-zos" }
++crossterm = { path = "/home/Harithamma-D/rust_overlays/crossterm-zos" }
++nalgebra = { path = "/home/Harithamma-D/rust_overlays/nalgebra-zos" }
++nalgebra34 = { package = "nalgebra", path = "/home/Harithamma-D/rust_overlays/nalgebra34-zos" }
++atomic-wait = { path = "/home/Harithamma-D/rust_overlays/atomic-wait-zos" }
++binrw_derive = { path = "/home/Harithamma-D/rust_overlays/binrw_derive-zos" }
++rsgridsynth = { path = "/home/Harithamma-D/rust_overlays/rsgridsynth-zos" }
+diff --git a/crates/accelerate/src/lib.rs b/crates/accelerate/src/lib.rs
+index 4f060dd..3d72a79 100644
+--- a/crates/accelerate/src/lib.rs
++++ b/crates/accelerate/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2022
+diff --git a/crates/bindgen/src/lib.rs b/crates/bindgen/src/lib.rs
+index 078836b..abb15ed 100644
+--- a/crates/bindgen/src/lib.rs
++++ b/crates/bindgen/src/lib.rs
+@@ -1,3 +1,6 @@
++#![feature(slice_take)]
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2026
+diff --git a/crates/cext-vtable/src/lib.rs b/crates/cext-vtable/src/lib.rs
+index 7d3a5ab..3adb129 100644
+--- a/crates/cext-vtable/src/lib.rs
++++ b/crates/cext-vtable/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2026
+diff --git a/crates/cext/src/lib.rs b/crates/cext/src/lib.rs
+index c06fe3c..48aeb3e 100644
+--- a/crates/cext/src/lib.rs
++++ b/crates/cext/src/lib.rs
+@@ -1,3 +1,6 @@
++#![feature(unbounded_shifts)]
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2024
+diff --git a/crates/circuit/src/lib.rs b/crates/circuit/src/lib.rs
+index 6f194d1..8d09322 100644
+--- a/crates/circuit/src/lib.rs
++++ b/crates/circuit/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2023, 2024
+diff --git a/crates/circuit_library/src/entanglement.rs b/crates/circuit_library/src/entanglement.rs
+index 50cf63e..f1d91e2 100644
+--- a/crates/circuit_library/src/entanglement.rs
++++ b/crates/circuit_library/src/entanglement.rs
+@@ -87,7 +87,7 @@ fn shift_circular_alternating(
+     let shifted = circular(num_qubits, block_size)
+         .skip(split as usize)
+         .chain(circular(num_qubits, block_size).take(split as usize));
+-    if offset.is_multiple_of(2) {
++    if(offset % 2 == 0) {
+         Box::new(shifted)
+     } else {
+         // if the offset is odd, reverse the indices inside the qubit block (e.g. turn CX
+diff --git a/crates/circuit_library/src/lib.rs b/crates/circuit_library/src/lib.rs
+index 58d8381..21a055c 100644
+--- a/crates/circuit_library/src/lib.rs
++++ b/crates/circuit_library/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2024
+diff --git a/crates/circuit_library/src/pauli_feature_map.rs b/crates/circuit_library/src/pauli_feature_map.rs
+index 96e37ab..6bb5baf 100644
+--- a/crates/circuit_library/src/pauli_feature_map.rs
++++ b/crates/circuit_library/src/pauli_feature_map.rs
+@@ -201,7 +201,7 @@ fn _default_reduce(parameters: Vec<Param>) -> Param {
+         let acc = parameters.iter().fold(Param::Float(1.0), |acc, param| {
+             multiply_params(acc, add_param(param, -PI))
+         });
+-        if parameters.len().is_multiple_of(2) {
++        if(parameters.len() % 2 == 0) {
+             acc
+         } else {
+             multiply_param(&acc, -1.0) // take care of parity
+diff --git a/crates/circuit_library/src/suzuki_trotter.rs b/crates/circuit_library/src/suzuki_trotter.rs
+index bfc55df..55c3934 100644
+--- a/crates/circuit_library/src/suzuki_trotter.rs
++++ b/crates/circuit_library/src/suzuki_trotter.rs
+@@ -36,7 +36,7 @@ pub fn suzuki_trotter_evolution(
+     preserve_order: bool,
+     insert_barriers: bool,
+ ) -> Result<CircuitData, EvolutionError> {
+-    if order > 1 && !order.is_multiple_of(2) || order == 0 {
++    if order > 1 && !(order % 2 == 0) || order == 0 {
+         return Err(EvolutionError::OrderSymmetry(order));
+     }
+ 
+diff --git a/crates/passmanager/src/lib.rs b/crates/passmanager/src/lib.rs
+index 7f6c939..84ee51e 100644
+--- a/crates/passmanager/src/lib.rs
++++ b/crates/passmanager/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2026
+@@ -293,13 +295,13 @@ impl PassManager {
+     pub fn try_push_task(&mut self, task: Task) -> Result<(), Task> {
+         let ours = self.ir_id_out();
+         let theirs = task.io_types().map(|[in_, _]| in_);
+-        if let Some((ours, theirs)) = ours.zip(theirs)
+-            && ours != theirs
+-        {
++        if let Some((ours, theirs)) = ours.zip(theirs) {
++            if ours != theirs {
+             // We may want to change the error type of this in the future to provide structured
+             // information about _what_ went wrong, but in the first implementation we're just doing
+             // the easy thing.
+-            return Err(task);
++                return Err(task);
++            }
+         }
+         self.tasks.push(task);
+         Ok(())
+@@ -328,10 +330,10 @@ fn execute_task(
+     // TODO We might be able to only type-check in the pass manager's execution method,
+     // since the pipeline is already type-checked upon construction. For now we keep it here,
+     // which is the safer choice.
+-    if let Some([task_in_type, _]) = task.io_types()
+-        && task_in_type != ir.dyn_type_id()
+-    {
+-        return Err(PassError::Conversion);
++    if let Some([task_in_type, _]) = task.io_types() {
++        if task_in_type != ir.dyn_type_id() {
++            return Err(PassError::Conversion);
++        }
+     }
+ 
+     match task {
+diff --git a/crates/providers/src/lib.rs b/crates/providers/src/lib.rs
+index 706bb5e..4c315cd 100644
+--- a/crates/providers/src/lib.rs
++++ b/crates/providers/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2026
+diff --git a/crates/pyext/Cargo.toml b/crates/pyext/Cargo.toml
+index b7b50fc..20f3bf2 100644
+--- a/crates/pyext/Cargo.toml
++++ b/crates/pyext/Cargo.toml
+@@ -9,7 +9,7 @@ build = "build.rs"
+ [lib]
+ name = "qiskit_pyext"
+ doctest = false
+-crate-type = ["cdylib"]
++crate-type = ["cdylib", "rlib"]
+ 
+ [lints]
+ workspace = true
+diff --git a/crates/pyext/src/lib.rs b/crates/pyext/src/lib.rs
+index 0602383..b908150 100644
+--- a/crates/pyext/src/lib.rs
++++ b/crates/pyext/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2024
+diff --git a/crates/qasm2/src/lib.rs b/crates/qasm2/src/lib.rs
+index 157ffc2..4af82e3 100644
+--- a/crates/qasm2/src/lib.rs
++++ b/crates/qasm2/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2023
+diff --git a/crates/qasm3/src/lib.rs b/crates/qasm3/src/lib.rs
+index bb70791..0c3eac7 100644
+--- a/crates/qasm3/src/lib.rs
++++ b/crates/qasm3/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2024
+diff --git a/crates/qpy/src/lib.rs b/crates/qpy/src/lib.rs
+index 3c6c6da..aca290c 100644
+--- a/crates/qpy/src/lib.rs
++++ b/crates/qpy/src/lib.rs
+@@ -1,3 +1,6 @@
++#![feature(slice_as_chunks)]
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2025
+diff --git a/crates/quantum_info/src/lib.rs b/crates/quantum_info/src/lib.rs
+index d35c3d6..0af0016 100644
+--- a/crates/quantum_info/src/lib.rs
++++ b/crates/quantum_info/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2025
+diff --git a/crates/quantum_info/src/sparse_observable/matrix.rs b/crates/quantum_info/src/sparse_observable/matrix.rs
+index fda781b..74a86ac 100644
+--- a/crates/quantum_info/src/sparse_observable/matrix.rs
++++ b/crates/quantum_info/src/sparse_observable/matrix.rs
+@@ -88,7 +88,7 @@ fn add_term_pauli(matrix: &mut Array2<Complex64>, term: &PauliTerm) {
+     for (i, mut row) in matrix.rows_mut().into_iter().enumerate() {
+         let qubit_col = i ^ term.x_qubit_ops as usize;
+ 
+-        if (i as u32 & term.z_qubit_ops).count_ones().is_multiple_of(2) {
++        if (i as u32 &(term.z_qubit_ops).count_ones() % 2 == 0) {
+             row[qubit_col] += term.phase_coeff;
+         } else {
+             row[qubit_col] -= term.phase_coeff;
+diff --git a/crates/quantum_info/src/sparse_pauli_op.rs b/crates/quantum_info/src/sparse_pauli_op.rs
+index 35e84e3..b1d097a 100644
+--- a/crates/quantum_info/src/sparse_pauli_op.rs
++++ b/crates/quantum_info/src/sparse_pauli_op.rs
+@@ -372,7 +372,7 @@ impl MatrixCompressedPaulis {
+                 // `u64` to help sparse-matrix construction, though.
+                 let coeff = if (i_row as u32 & z_like as u32)
+                     .count_ones()
+-                    .is_multiple_of(2)
++                     % 2 == 0
+                 {
+                     coeff
+                 } else {
+diff --git a/crates/quantum_info/src/unitary_compose.rs b/crates/quantum_info/src/unitary_compose.rs
+index 619da54..0da7384 100644
+--- a/crates/quantum_info/src/unitary_compose.rs
++++ b/crates/quantum_info/src/unitary_compose.rs
+@@ -80,7 +80,7 @@ fn _einsum_matmul(
+ ) -> Result<Array<Complex64, IxDyn>, &'static str> {
+     let rank = tensor.ndim();
+     let rank_mat = mat.ndim();
+-    if !rank_mat.is_multiple_of(2) {
++    if !rank_mat % 2 == 0 {
+         return Err("Contracted matrix must have an even number of indices.");
+     }
+     // Get einsum indices for tensor
+diff --git a/crates/synthesis/src/lib.rs b/crates/synthesis/src/lib.rs
+index 705fc2c..0be3a72 100644
+--- a/crates/synthesis/src/lib.rs
++++ b/crates/synthesis/src/lib.rs
+@@ -1,3 +1,6 @@
++#![feature(slice_as_chunks)]
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2024
+diff --git a/crates/synthesis/src/linear/pmh.rs b/crates/synthesis/src/linear/pmh.rs
+index 075d77d..96ae074 100644
+--- a/crates/synthesis/src/linear/pmh.rs
++++ b/crates/synthesis/src/linear/pmh.rs
+@@ -31,7 +31,7 @@ fn _index(transpose: bool, i: usize, j: usize) -> (usize, usize) {
+ 
+ fn _ceil_fraction(numerator: usize, denominator: usize) -> usize {
+     let mut fraction = numerator / denominator;
+-    if !numerator.is_multiple_of(denominator) {
++    if !(numerator % denominator == 0) {
+         fraction += 1;
+     }
+     fraction
+diff --git a/crates/synthesis/src/linear_phase/cx_cz_depth_lnn.rs b/crates/synthesis/src/linear_phase/cx_cz_depth_lnn.rs
+index 5c8876f..9929d9e 100644
+--- a/crates/synthesis/src/linear_phase/cx_cz_depth_lnn.rs
++++ b/crates/synthesis/src/linear_phase/cx_cz_depth_lnn.rs
+@@ -152,7 +152,7 @@ fn _update_phase_schedule(
+                     (k != i)
+                         && (k != j)
+                         && (order_comp[min(k, j)] < order_comp[i])
+-                        && !phase_schedule[[min(k, j), max(k, j)]].is_multiple_of(4)
++                        && (phase_schedule[[min(k, j), max(k, j)]] % 4 != 0)
+                 })
+                 .collect();
+ 
+diff --git a/crates/synthesis/src/linear_phase/cz_depth_lnn.rs b/crates/synthesis/src/linear_phase/cz_depth_lnn.rs
+index 24e27a3..3ca79a0 100644
+--- a/crates/synthesis/src/linear_phase/cz_depth_lnn.rs
++++ b/crates/synthesis/src/linear_phase/cz_depth_lnn.rs
+@@ -76,13 +76,13 @@ fn _create_patterns(n: usize) -> HashMap<(usize, usize), (usize, usize)> {
+         return HashMap::from_iter((0..n).map(|i| ((0, i), (i, i))));
+     }
+ 
+-    let (pat1, pat2) = if n.is_multiple_of(2) {
++    let (pat1, pat2) = if(n % 2 == 0) {
+         (_even_pattern1(n), _even_pattern2(n))
+     } else {
+         (_odd_pattern1(n), _odd_pattern2(n))
+     };
+ 
+-    let ind = if n.is_multiple_of(2) {
++    let ind = if(n % 2 == 0) {
+         (2 * n - 4) / 2
+     } else {
+         (2 * n - 4) / 2 - 1
+@@ -161,7 +161,7 @@ pub(super) fn synth_cz_depth_line_mr_inner(matrix: ArrayView2<bool>) -> (usize,
+         s_gates = Array1::<usize>::zeros(num_qubits);
+     }
+ 
+-    if num_qubits.is_multiple_of(2) {
++    if(num_qubits % 2 == 0) {
+         let i = num_qubits / 2;
+ 
+         for j in 0..num_qubits {
+diff --git a/crates/synthesis/src/multi_controlled/mcx.rs b/crates/synthesis/src/multi_controlled/mcx.rs
+index d3137e0..0ef5e7a 100644
+--- a/crates/synthesis/src/multi_controlled/mcx.rs
++++ b/crates/synthesis/src/multi_controlled/mcx.rs
+@@ -448,10 +448,10 @@ fn linear_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, u32), Circ
+ 
+     // Peak: where the up-sweep and down-sweep meet. Parity of k determines which qubits
+     // participate. target < 0 means no distinct peak (up-sweep already reaches the end).
+-    let has_peak = if k.is_multiple_of(2) { k >= 6 } else { k >= 5 };
++    let has_peak = if(k % 2 == 0) { k >= 6 } else { k >= 5 };
+ 
+     if has_peak {
+-        let (a, b, peak) = if k.is_multiple_of(2) {
++        let (a, b, peak) = if(k % 2 == 0) {
+             (k - 3, k - 5, k - 6)
+         } else {
+             (k - 1, k - 4, k - 5)
+@@ -1443,7 +1443,7 @@ fn synth_relative_mcx_n_dirty(num_controls: usize) -> Result<CircuitData, Circui
+ ///
+ /// A quantum circuit with :math:`n+1` qubits.
+ fn increment_1_dirty(n: u32, flag_add: bool) -> PyResult<CircuitData> {
+-    if n.is_multiple_of(2) {
++    if(n % 2 == 0) {
+         return Err(QiskitError::new_err(
+             "increment_1_dirty_large requires an odd number of qubits.",
+         ));
+@@ -1663,7 +1663,7 @@ pub fn synth_mcx_noaux_hp24(num_controls: usize) -> PyResult<CircuitData> {
+         // The construction described in Fig.8 of the paper works for all values of n and is better than the one
+         // in Fig.7 when n<23.
+ 
+-        if n.is_multiple_of(2) && (n >= 23) {
++        if(n % 2 == 0) && (n >= 23) {
+             // This implements C^{n-1}(V) in Fig.7.
+ 
+             // These implement U^{n-1}_{+1} and U^{n-1}_{-1} (last qubit is ancilla)
+diff --git a/crates/synthesis/src/permutation/mod.rs b/crates/synthesis/src/permutation/mod.rs
+index 305a966..eae8b0c 100644
+--- a/crates/synthesis/src/permutation/mod.rs
++++ b/crates/synthesis/src/permutation/mod.rs
+@@ -171,7 +171,7 @@ pub(crate) fn _append_reverse_permutation_lnn_kms(gates: &mut LnnGatesVec, num_q
+         _append_cx_stage2(gates, num_qubits);
+     });
+ 
+-    if num_qubits.is_multiple_of(2) {
++    if(num_qubits % 2 == 0) {
+         _append_cx_stage1(gates, num_qubits);
+     }
+ }
+diff --git a/crates/transpiler/src/lib.rs b/crates/transpiler/src/lib.rs
+index 350bdec..8b8376f 100644
+--- a/crates/transpiler/src/lib.rs
++++ b/crates/transpiler/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2025
+diff --git a/crates/util/src/lib.rs b/crates/util/src/lib.rs
+index 808799e..35ceab5 100644
+--- a/crates/util/src/lib.rs
++++ b/crates/util/src/lib.rs
+@@ -1,3 +1,5 @@
++#![feature(let_chains)]
++
+ // This code is part of Qiskit.
+ //
+ // (C) Copyright IBM 2026
